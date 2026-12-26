@@ -1,0 +1,31 @@
+import webpush from 'web-push';
+import {initializeApp,getApps,cert} from 'firebase-admin/app';
+import {getFirestore,FieldValue} from 'firebase-admin/firestore';
+
+export function preparar(){
+ if(!getApps().length)initializeApp({credential:cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))});
+ webpush.setVapidDetails('mailto:matheushenriquelima20234@gmail.com',process.env.VAPID_PUBLIC,process.env.VAPID_PRIVATE);
+ return getFirestore();
+}
+
+// escolher(dados) devolve {title,body,tag} ou null para pular a pessoa
+export async function enviar(db,escolher){
+ const docs=(await db.collection('push').get()).docs,fila=[];
+ for(const d of docs){
+  const x=d.data(),n=escolher(x);if(!n)continue;
+  for(const [id,sub] of Object.entries(x.aparelhos||{}))fila.push({ref:d.ref,id,sub,n});
+ }
+ let enviados=0,falhas=0;
+ for(let i=0;i<fila.length;i+=100){
+  await Promise.all(fila.slice(i,i+100).map(async a=>{
+   try{await webpush.sendNotification(a.sub,JSON.stringify(a.n),{TTL:3000,timeout:8000});enviados++}
+   catch(e){
+    falhas++;
+    // aparelho que cancelou a inscrição é removido
+    if(e.statusCode===404||e.statusCode===410)await a.ref.update({['aparelhos.'+a.id]:FieldValue.delete()});
+    else console.error(e.statusCode||e.message);
+   }
+  }));
+ }
+ return {enviados,falhas};
+}
